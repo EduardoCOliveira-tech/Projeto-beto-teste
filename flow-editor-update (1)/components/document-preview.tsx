@@ -1,15 +1,30 @@
 "use client"
 
-import React from "react"
-
+import React, { useState, useEffect, useMemo } from "react"
+import { Plus, Trash2, XCircle } from "lucide-react"
 import type { ProposalData, SelectedItem } from "@/lib/proposal-types"
-import { formatCurrency, valorExtenso, formatDate } from "@/lib/proposal-types"
-import { BudgetTable } from "@/components/budget-table"
-import { ScheduleTable } from "@/components/schedule-table"
+import { formatCurrency, valorExtenso } from "@/lib/proposal-types"
+
+// --- UTILITÁRIOS DE CÁLCULO ---
+function parseMoney(val: string): number {
+  if (!val) return 0
+  // Remove pontos de milhar e troca vírgula decimal por ponto
+  return parseFloat(val.replace(/\./g, "").replace(",", ".")) || 0
+}
+
+function formatMoneyRaw(val: number): string {
+  return val.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+}
+
+function safeFormatDate(dateStr: string | undefined): string {
+  if (!dateStr) return new Date().toLocaleDateString("pt-BR")
+  const [year, month, day] = dateStr.split("-")
+  return `${day}/${month}/${year}`
+}
 
 function Hl({ children }: { children: React.ReactNode }) {
   return (
-    <span className="bg-yellow-100 px-0.5 rounded-sm print:bg-transparent">
+    <span className="bg-yellow-100 px-0.5 rounded-sm print:bg-transparent hover:bg-yellow-200 transition-colors cursor-text border-b border-dashed border-yellow-300 print:border-none">
       {children}
     </span>
   )
@@ -19,271 +34,551 @@ interface DocumentPreviewProps {
   data: ProposalData
   items: SelectedItem[]
   fotos: string[]
-  zoom: number
+}
+
+// --- TIPOS ---
+interface CronoCell {
+  val: string
+  pct: string
+}
+
+interface CronoRow {
+  id: string
+  itemNum: string
+  desc: string
+  totalAlvo: number // O valor total que este item DEVE custar (referência)
+  cells: CronoCell[]
 }
 
 export function DocumentPreview({
   data,
   items,
   fotos,
-  zoom,
 }: DocumentPreviewProps) {
-  const total = items.reduce((acc, i) => acc + i.qtd * i.preco, 0)
+  const totalGeralOrcamento = items.reduce((acc, i) => acc + i.qtd * i.preco, 0)
+
+  // --- ESTADO: OBSERVAÇÕES E LEGENDAS ---
+  const [observacoes, setObservacoes] = useState<string[]>([
+    "O fornecimento de água e energia elétrica será de responsabilidade do cliente.",
+    "A guarda dos equipamentos e materiais na obra é de responsabilidade do contratante."
+  ])
+  const [legendas, setLegendas] = useState<string[]>([])
+
+  // --- ESTADO: CRONOGRAMA ---
+  const [cols, setCols] = useState<string[]>(["1", "2", "3", "4", "5", "6", "7 a 40"])
+  const [rows, setRows] = useState<CronoRow[]>([])
+  // Adicione junto com os outros useState (observacoes, legendas, etc)
+  const [clienteImg, setClienteImg] = useState<string | null>(null)
+
+  // Inicializa o cronograma
+  useEffect(() => {
+    if (rows.length === 0 && items.length > 0) {
+      const newRows: CronoRow[] = items.map((item, idx) => ({
+        id: crypto.randomUUID(),
+        itemNum: `1.${idx + 1}`,
+        desc: item.nome,
+        totalAlvo: item.qtd * item.preco, // Guarda o total original do item
+        cells: Array(7).fill({ val: "", pct: "" })
+      }))
+      
+      // Adiciona linha de mobilização
+      newRows.unshift({
+        id: crypto.randomUUID(),
+        itemNum: "1.0",
+        desc: "Mobilização/desmobilização de equipe técnica e equipamentos...",
+        totalAlvo: 0, // 0 significa que o total é livre (soma das celulas)
+        cells: Array(7).fill({ val: "", pct: "" })
+      })
+      setRows(newRows)
+    }
+
+    // Sincroniza legendas
+    setLegendas(prev => {
+        if (fotos.length > prev.length) return [...prev, ...Array(fotos.length - prev.length).fill("")]
+        return prev
+    })
+  }, [items, fotos.length]) // Remove 'rows.length' da dependência para evitar reset ao adicionar itens manuais
+
+  // --- CÁLCULOS DO RODAPÉ (MEMOIZED) ---
+  const footerData = useMemo(() => {
+    const numCols = cols.length
+    const totalPorColuna = Array(numCols).fill(0)
+    let grandeTotalCronograma = 0
+
+    // Soma vertical
+    rows.forEach(row => {
+        row.cells.forEach((cell, idx) => {
+            if (idx < numCols) totalPorColuna[idx] += parseMoney(cell.val)
+        })
+    })
+
+    grandeTotalCronograma = totalPorColuna.reduce((a, b) => a + b, 0)
+
+    // Cálculos acumulados e porcentagens
+    let acumuladoValor = 0
+    let acumuladoPct = 0
+
+    const data = cols.map((_, idx) => {
+        const val = totalPorColuna[idx]
+        acumuladoValor += val
+        
+        // Evita divisão por zero
+        const divisor = grandeTotalCronograma || 1
+        const pctPeriodo = (val / divisor) * 100
+        acumuladoPct += pctPeriodo
+
+        return {
+            val: val,
+            acumuladoVal: acumuladoValor,
+            pct: pctPeriodo,
+            acumuladoPct: acumuladoPct
+        }
+    })
+
+    return { colData: data, totalGeral: grandeTotalCronograma }
+  }, [rows, cols])
+
+  // --- MANIPULADORES INTELIGENTES ---
+
+  // Atualiza uma célula e recalcula dependências
+  const updateCell = (rowIdx: number, colIdx: number, field: 'val' | 'pct', inputValue: string) => {
+      const newRows = [...rows]
+      const row = { ...newRows[rowIdx] } // Copia a linha
+      const cell = { ...row.cells[colIdx] } // Copia a célula
+
+      // 1. Descobre qual é o "Total" de referência dessa linha
+      // Se totalAlvo > 0, usa ele. Se for 0 (linha manual), calcula a soma atual das células
+      let totalReferencia = row.totalAlvo
+      if (totalReferencia === 0) {
+          // Para linhas manuais, o total é dinâmico. Vamos usar um valor base alto temporário ou a própria soma
+          // Mas para cálculo de %, precisamos de um total. 
+          // Estratégia: Se for linha manual, definimos o total como a soma das células.
+          const somaAtual = row.cells.reduce((acc, c, i) => i === colIdx ? acc : acc + parseMoney(c.val), 0)
+          const valorAtualInput = parseMoney(inputValue)
+          
+          if (field === 'val') totalReferencia = somaAtual + valorAtualInput
+          else totalReferencia = somaAtual // Difícil calcular reverso sem total fixo. 
+      }
+
+      // 2. Lógica de Atualização Bidirecional
+      if (field === 'val') {
+          // Usuário digitou VALOR -> Calcula %
+          cell.val = inputValue
+          const valorFloat = parseMoney(inputValue)
+          
+          if (totalReferencia > 0) {
+             const pctCalc = (valorFloat / totalReferencia) * 100
+             cell.pct = pctCalc.toLocaleString("pt-BR", { maximumFractionDigits: 1 }) + "%"
+          }
+      } else {
+          // Usuário digitou % -> Calcula VALOR
+          cell.pct = inputValue
+          const pctFloat = parseFloat(inputValue.replace("%", "").replace(",", ".")) || 0
+          
+          if (totalReferencia > 0) {
+              const valCalc = (pctFloat / 100) * totalReferencia
+              cell.val = formatMoneyRaw(valCalc)
+          }
+      }
+
+      newRows[rowIdx].cells[colIdx] = cell
+      newRows[rowIdx] = row // Salva linha
+      setRows(newRows)
+  }
+
+  // Calcula o total da linha dinamicamente para exibição
+  const getRowTotal = (row: CronoRow) => {
+      const sum = row.cells.reduce((acc, cell) => acc + parseMoney(cell.val), 0)
+      return formatMoneyRaw(sum)
+  }
+
+  // Manipuladores Estruturais
+  const addCol = () => {
+    setCols([...cols, `${cols.length + 1}`])
+    setRows(prev => prev.map(row => ({ ...row, cells: [...row.cells, { val: "", pct: "" }] })))
+  }
+  const removeCol = (idx: number) => {
+      if (cols.length <= 1) return
+      setCols(cols.filter((_, i) => i !== idx))
+      setRows(prev => prev.map(row => ({ ...row, cells: row.cells.filter((_, i) => i !== idx) })))
+  }
+  const addRow = () => {
+      setRows([...rows, {
+          id: crypto.randomUUID(),
+          itemNum: "1.x",
+          desc: "Nova etapa manual...",
+          totalAlvo: 0, // 0 = Linha manual sem trava de orçamento
+          cells: Array(cols.length).fill({ val: "", pct: "" })
+      }])
+  }
+  const removeRow = (idx: number) => setRows(rows.filter((_, i) => i !== idx))
+  const updateRowMeta = (rowIdx: number, field: 'itemNum' | 'desc', value: string) => {
+      const newRows = [...rows]
+      newRows[rowIdx] = { ...newRows[rowIdx], [field]: value }
+      setRows(newRows)
+  }
+  const updateColTitle = (idx: number, val: string) => {
+      const newCols = [...cols]
+      newCols[idx] = val
+      setCols(newCols)
+  }
+
+  // Obs e Legendas
+  const addObservacao = () => setObservacoes([...observacoes, "Clique para editar..."])
+  const removeObservacao = (index: number) => setObservacoes(observacoes.filter((_, i) => i !== index))
+  const updateObservacao = (index: number, val: string) => { const newObs = [...observacoes]; newObs[index] = val; setObservacoes(newObs) }
+  const updateLegenda = (index: number, val: string) => { const novas = [...legendas]; novas[index] = val; setLegendas(novas) }
 
   return (
-    <div
-      className="a4-wrapper"
-      style={{
-        transform: `scale(${zoom})`,
-        transformOrigin: "top center",
-        transition: "transform 0.2s",
-        display: "flex",
-        justifyContent: "center",
-        marginBottom: "30px",
-      }}
-    >
-      <div className="a4-page">
-        {/* Header / Proposal Number */}
-        <div className="text-right mb-6">
-          <p className="text-sm">
-            {"Proposta n"}<Hl>{data.numProposta || "...."}</Hl>
-          </p>
-          <p className="text-sm mt-1">
-            {data.local || "Brasilia"},{" "}
-            <Hl>{formatDate(data.data)}</Hl>
-          </p>
-        </div>
+    <div className="w-full bg-slate-200 flex justify-center p-8 print:p-0 print:bg-white print:block overflow-auto">
+      
+      <style type="text/css">
+        {`
+          @media screen {
+            #preview-wrapper { background-color: white; box-shadow: 0 25px 50px -12px rgba(0,0,0,0.25); }
+            .crono-input:hover { background-color: #f0fdf4; }
+            .crono-input:focus { background-color: #ffffff; outline: 1px solid blue; z-index: 10; }
+          }
+          @media print {
+            @page { size: A4; margin: 0; }
+            html, body { background-color: white !important; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+            #preview-wrapper { width: 210mm; min-height: 297mm; margin: 0; padding: 0; }
+            .print-hidden { display: none !important; }
+            .bg-gray-300 { background-color: #d1d5db !important; }
+            .bg-green-crono { background-color: #70ad47 !important; }
+            .bg-yellow-total { background-color: #fff200 !important; }
+          }
+        `}
+      </style>
 
-        {/* Client Info */}
-        <div className="mb-6 space-y-1 text-sm">
-          <p>
-            {"Ao Sr(a). "}
-            <Hl>{data.cliente || "...."}</Hl>
-          </p>
-          <p>
-            {"Telefone: "}
-            <Hl>{data.telefone || "...."}</Hl>
-          </p>
-          <p>
-            {"Obra: "}
-            <Hl>{data.endereco || "...."}</Hl>
-          </p>
-        </div>
+      {/* FUNDO TIMBRADO */}
+      <div className="hidden print:block fixed inset-0 z-[0] pointer-events-none flex items-center justify-center">
+         <img src="/fundo_timbrado.jpg" className="w-[210mm] h-[297mm] object-cover" style={{ opacity: 1 }} alt="Fundo"/>
+      </div>
 
-        {/* Title */}
-        <h2 className="text-center font-bold text-sm mb-6 uppercase text-[#006837]">
-          {"PROPOSTA DE PRECOS PARA DESENVOLVIMENTO DE "}
-          <Hl>{(data.nomeProjeto || "....").toUpperCase()}</Hl>
-        </h2>
+      <div id="preview-wrapper" className="relative z-[10] mx-auto print:w-full print:bg-transparent" style={{ width: '210mm', minHeight: '297mm' }}>
+        <table className="w-full print-container font-sans text-slate-900 border-collapse relative z-[20]">
+            <thead className="print:table-header-group"><tr className="border-none"><td className="h-[4.5cm] w-full block border-none"></td></tr></thead>
+            <tfoot className="print:table-footer-group"><tr className="border-none"><td className="h-[3.5cm] w-full block border-none"></td></tr></tfoot>
 
-        {/* Intro */}
-        <p className="text-sm mb-6 text-justify leading-relaxed">
-          {"Prezado senhor,"}<br />
-          {"Atendendo vossa solicitacao estamos enviando nossa estimativa de preco para "}
-          <Hl>
-            {data.introServico ||
-              "desenvolvimento de projeto de drenagem e fornecimento de ART"}
-          </Hl>
-          {", conforme nossas condicoes a seguir:"}
-        </p>
-
-        {/* Section 1 - Company Info */}
-        <div className="mb-6">
-          <h3 className="font-bold text-sm text-[#006837] mb-2">
-            1. REFORSOLO ENGENHARIA LTDA.
-          </h3>
-          <p className="text-[10pt] text-justify leading-relaxed mb-3">
-            A Reforsolo teve suas atividades iniciadas em abril de 2006. Seu
-            representante legal o Engenheiro Haroldo Paranhos, tem atuado em
-            area da Engenharia Civil, especialmente em Geotecnia e Meio Ambiente
-            (Projetos Basicos, Projetos Executivos, Sondagens, Avaliacao de
-            Solos, Rochas, Recuperacao de Areas Degradadas, etc.), desenvolvendo
-            os seguintes servicos:
-          </p>
-          <ul className="text-[10pt] space-y-1 pl-4">
-            <li>
-              1.1. Estudos Geotecnicos em geral - ensaios de campo e
-              laboratorio - em rodovias, barragens, ferrovias, etc.;
-            </li>
-            <li>
-              1.2. Sondagens em geral (DPL, SPT, trado, pocos de inspecao,
-              etc.);
-            </li>
-            <li>1.3. Projeto e execucao de sistemas de drenagens;</li>
-            <li>
-              1.4. Projeto e execucao de estruturas de contencao (tirantes, solo
-              grampeado, terra armada, etc.);
-            </li>
-            <li>
-              1.5. Projeto e execucao de sistemas de fundacoes (estacas
-              escavadas, helice continua, tubuloes, sapatas, etc.);
-            </li>
-            <li>1.6. Projeto, execucao e reforma de edificacoes;</li>
-            <li>1.7. Consultorias na area da Engenharia Civil.</li>
-          </ul>
-        </div>
-
-        {/* Section 2 - Scope */}
-        <div className="mb-6">
-          <h3 className="font-bold text-sm text-[#006837] mb-2">
-            2. ESCOPO DOS SERVICOS
-          </h3>
-          <p className="text-[10pt] text-justify leading-relaxed mb-3">
-            {"Os servicos compreendem o "}
-            <Hl>
-              {data.introServico ||
-                "desenvolvimento de projeto de drenagem e fornecimento de ART"}
-            </Hl>
-            .
-          </p>
-          <p className="text-[10pt] mb-2">
-            Estao incluidos nos servicos de consultoria:
-          </p>
-          <ul className="text-[10pt] space-y-1 pl-4">
-            <li>{"I. Fornecimento de ART / CREA DF;"}</li>
-            <li>
-              {"II. Plantas nas escalas adequadas; (em formato digital)"}
-            </li>
-            <li>{"III. Cotas de referencias;"}</li>
-            <li>{"IV. Quantitativo de materiais;"}</li>
-            <li>{"V. Laudos tecnicos (em formato digital);"}</li>
-          </ul>
-        </div>
-
-        {/* Section 3 - Materials & Technique */}
-        <div className="mb-6">
-          <h3 className="font-bold text-sm text-[#006837] mb-2">
-            3. MATERIAIS E TECNICA
-          </h3>
-          <p className="text-[10pt] text-justify leading-relaxed whitespace-pre-line">
-            <Hl>
-              {data.tecnica ||
-                "Primeiramente sera feita a avaliacao do mapa Pedologico da area e do mapa geologico, com o objetivo de melhorar e identificar os tipos de solos e rochas da area de estudo. Para a tecnica em questao serao utilizados furos a trado com diametro de 150 mm."}
-            </Hl>
-          </p>
-
-          {/* Photo grid */}
-          {fotos.length > 0 && (
-            <div className="photo-grid mt-4">
-              {fotos.map((foto, i) => (
-                <div key={i} className="photo-item">
-                  <img
-                    src={foto || "/placeholder.svg"}
-                    alt={`Foto de vistoria ${i + 1}`}
-                    crossOrigin="anonymous"
-                  />
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
-
-        {/* Section 4 - Values */}
-        <div className="mb-6">
-          <h3 className="font-bold text-sm text-[#006837] mb-2">4. VALORES</h3>
-          <p className="text-[10pt] text-justify leading-relaxed mb-3">
-            {"O valor proposto para a elaboracao do projeto da obra em questao e de"}
-            <br />
-            <span className="font-bold text-base">{formatCurrency(total)}</span>
-            <br />
-            <span className="italic">
-              {"( "}
-              {valorExtenso(total)}
-              {" )"}
-            </span>
-            <br />
-            {"conforme planilha 01, abaixo:"}
-          </p>
-
-          <BudgetTable items={items} total={total} />
-
-          <p className="text-[9pt] text-center italic mt-1 text-gray-500">
-            Planilha 01 - Planilha orcamentaria.
-          </p>
-        </div>
-
-        {/* Schedule */}
-        <div className="mb-6">
-          <ScheduleTable
-            items={items}
-            total={total}
-            cronDias={data.cronDias}
-          />
-          <p className="text-[9pt] text-center italic mt-1 text-gray-500">
-            Planilha 02 - Cronograma fisico e financeiro.
-          </p>
-        </div>
-
-        {/* General Conditions */}
-        <div className="mb-6">
-          <h3 className="font-bold text-sm text-[#006837] mb-2">
-            Condicoes Gerais
-          </h3>
-          <ul className="text-[10pt] space-y-1 list-none">
-            <li>{"✓ PAGAMENTO: 50% no aceite + 50% na entrega."}</li>
-            <li>
-              {
-                "✓ PRAZO DE ENTREGA: 40 Dias apos a entrega de todos os arquivos necessarios."
-              }
-            </li>
-            <li>{"✓ VALIDADE DA PROPOSTA: 10 Dias."}</li>
-          </ul>
-          <p className="text-[10pt] mt-3 text-justify">
-            Esta proposta foi emitida em duas vias de igual teor e mesmos
-            efeitos.
-          </p>
-        </div>
-
-        {/* Signatures */}
-        <div className="mt-12 flex justify-between items-end text-[10pt]">
-          <div className="text-center">
-            <div className="w-48 border-t border-black pt-1">
-              <p className="font-bold">Haroldo Paranhos</p>
-              <p className="text-[9pt] text-gray-600">
-                Engenheiro Civil, CREA 9649/D-DF
-              </p>
-            </div>
-          </div>
-          <div className="text-center">
-            <div className="w-48 border-t border-black pt-1">
-              <p className="font-bold">DE ACORDO</p>
-              <p className="text-[9pt] text-gray-600">Cliente</p>
-            </div>
-          </div>
-        </div>
-
-        {/* Page Break - Annex */}
-        <div className="page-break">
-          <h3 className="font-bold text-sm text-[#006837] mb-4 text-center">
-            Relacao dos principais servicos realizados
-          </h3>
-          <table className="budget-table">
-            <thead>
-              <tr>
-                <th className="text-left">TIPO DE SERVICO</th>
-                <th className="text-left">EMPRESA</th>
-                <th className="text-left">OBRA/LOCAL</th>
-              </tr>
-            </thead>
             <tbody>
-              <tr>
-                <td colSpan={3} className="text-center text-gray-400 py-8 text-[9pt]">
-                  Cole sua tabela do Excel aqui...
-                </td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
+                <tr className="border-none">
+                    <td className="px-[2.5cm] align-top border-none pt-2">
+                        
+                        {/* --- CABEÇALHO --- */}
+                        <div className="flex justify-between items-end mb-6 text-[11pt] font-bold mt-4 print:mt-0">
+                            <div><span>Proposta nº. <Hl>{data.numProposta || "...."}</Hl></span></div>
+                            <div className="text-right"><span className="block"><Hl>{data.local || "Brasília"}</Hl>, {safeFormatDate(data.data)}</span></div>
+                        </div>
 
-        {/* Clients Section */}
-        <div className="page-break">
-          <h3 className="font-bold text-sm text-[#006837] mb-4 text-center">
-            NOSSOS CLIENTES
-          </h3>
-          <div className="text-center text-gray-400 py-8 text-[9pt]">
-            Logotipos dos clientes
-          </div>
-        </div>
+                        <div className="mb-6 leading-snug text-[11pt]" contentEditable suppressContentEditableWarning>
+                            <p>Ao Sr(a). <span className="font-bold uppercase"><Hl>{data.cliente || "...."}</Hl></span></p>
+                            <p>Telefone: <Hl>{data.telefone || "...."}</Hl></p>
+                            <p>Obra: <span className="uppercase"><Hl>{data.endereco || "...."}</Hl></span></p>
+                        </div>
+
+                        <div className="text-center mb-8 px-4">
+                            <h1 className="font-bold underline uppercase text-lg leading-tight">PROPOSTA DE PREÇOS PARA DESENVOLVIMENTO DE <br/><span className="bg-yellow-50"><Hl>{data.nomeProjeto || "..."}</Hl></span></h1>
+                        </div>
+
+                        <div className="mb-6 text-justify text-sm">
+                            <p>Prezado senhor,</p>
+                            <p className="mt-2 indent-10">Atendendo vossa solicitação estamos enviando nossa estimativa de preço para <Hl>{data.introServico || "..."}</Hl>, conforme nossas condições a seguir:</p>
+                        </div>
+
+                        {/* --- SEÇÃO 1 --- */}
+                        <div className="mb-6">
+                            <h3 className="font-bold text-sm mb-2 text-[#006837]">1. REFORSOLO ENGENHARIA LTDA.</h3>
+                            <div contentEditable suppressContentEditableWarning className="text-[10px] text-justify mb-2 p-1 hover:bg-slate-50 rounded indent-10">
+                                A Reforsolo teve suas atividades iniciadas em abril de 2006. Seu representante legal o Engenheiro Haroldo Paranhos, tem atuado em área da Engenharia Civil, especialmente em Geotecnia e Meio Ambiente (Projetos Básicos, Projetos Executivos, Sondagens, Avaliação de Solos, Rochas, Recuperação de Áreas Degradadas, etc.), desenvolvendo os seguintes serviços:
+                            </div>
+                            <ul contentEditable suppressContentEditableWarning className="text-[9px] list-none pl-2 text-slate-700 space-y-1 hover:bg-slate-50 p-1 rounded">
+                                <li>1.1. Estudos Geotécnicos em geral - ensaios de campo e laboratório - em rodovias, barragens, ferrovias, etc.;</li>
+                                <li>1.2. Sondagens em geral (DPL, SPT, trado, poços de inspeção, etc.);</li>
+                                <li>1.3. Projeto e execução de sistemas de drenagens;</li>
+                                <li>1.4. Projeto e execução de estruturas de contenção (tirantes, solo grampeado, terra armada, etc.);</li>
+                                <li>1.5. Projeto e execução de sistemas de fundações (estacas escavadas, hélice contínua, tubulões, sapatas, etc.);</li>
+                                <li>1.6. Projeto, execução e reforma de edificações;</li>
+                                <li>1.7. Projeto e execução de recuperação de áreas degradadas;</li>
+                                <li>1.8. Consultorias na área da Engenharia Civil.</li>
+                            </ul>
+                        </div>
+
+                        {/* --- SEÇÃO 2 --- */}
+                        <div className="mb-6">
+                            <h3 className="font-bold text-sm mb-2 text-[#006837]">2. ESCOPO DOS SERVIÇOS</h3>
+                            <div contentEditable suppressContentEditableWarning className="text-[10px] text-justify mb-2 hover:bg-slate-50 p-1 rounded">
+                                Os serviços compreendem o desenvolvimento de projeto de drenagem e fornecimento de ART.
+                            </div>
+                            <p className="text-[10px] font-bold">Estão incluídos nos serviços de consultoria:</p>
+                            <ul contentEditable suppressContentEditableWarning className="list-none pl-2 text-[10px] space-y-1 hover:bg-slate-50 p-1 rounded">
+                                <li>I. Fornecimento de ART / CREA DF;</li>
+                                <li>II. Plantas nas escalas adequadas; (em formato digital)</li>
+                                <li>III. Cotas de referências;</li>
+                                <li>IV. Quantitativo de materiais;</li>
+                                <li>V. Laudos técnicos (em formato digital);</li>
+                            </ul>
+                        </div>
+
+                        {/* --- SEÇÃO 3: MATERIAIS --- */}
+                        <div className="mb-8 break-inside-avoid">
+                            <h3 className="font-bold text-sm mb-2 text-[#006837]">3. MATERIAIS E TÉCNICA</h3>
+                            <div className="text-[10px] text-justify whitespace-pre-line hover:bg-slate-50 p-1 rounded mb-4 indent-10" contentEditable suppressContentEditableWarning>
+                                <Hl>{data.tecnica || "Descrição técnica..."}</Hl>
+                            </div>
+                            {fotos.length > 0 && (
+                                <div className="grid grid-cols-3 gap-x-2 gap-y-4">
+                                    {fotos.map((f, i) => (
+                                        <div key={i} className="flex flex-col break-inside-avoid">
+                                            <img src={f} className="aspect-[4/3] w-full object-cover border border-gray-200 bg-gray-50"/>
+                                            <input 
+                                                className={`text-[9px] text-center mt-1 bg-transparent hover:bg-yellow-50 focus:bg-yellow-50 outline-none w-full text-slate-600 placeholder:text-gray-300 ${!legendas[i] ? 'print:hidden' : ''}`}
+                                                placeholder="Adicionar legenda..."
+                                                value={legendas[i] || ""}
+                                                onChange={(e) => updateLegenda(i, e.target.value)}
+                                            />
+                                        </div>
+                                    ))}
+                                </div>
+                            )}
+                        </div>
+
+                        {/* --- SEÇÃO 4: VALORES --- */}
+                        <div className="mb-6">
+                            <h3 className="font-bold text-sm mb-2 text-[#006837] border-t pt-4 border-gray-300">4. VALORES</h3>
+                            <p className="text-justify mb-4 text-xs indent-10">
+                                O valor proposto para a elaboração do projeto da obra em questão é de <strong className="text-[#006837] text-sm">{formatCurrency(totalGeralOrcamento)}</strong> (<span className="italic">{valorExtenso(totalGeralOrcamento)}</span>) conforme planilha 01, abaixo:
+                            </p>
+
+                            {/* PLANILHA 01 - ORÇAMENTO */}
+                            <div className="border border-black mb-6">
+                                <table className="w-full text-[9px] border-collapse">
+                                    <thead className="bg-gray-200 font-bold border-b border-black print:bg-gray-200" style={{backgroundColor: '#e5e7eb', printColorAdjust: 'exact'}}>
+                                        <tr>
+                                            <th className="p-1 border-r border-black w-8 text-center">ITEM</th>
+                                            <th className="p-1 border-r border-black text-left">DISCRIMINAÇÃO DOS SERVIÇOS </th>
+                                            <th className="p-1 border-r border-black w-8 text-center">UNID</th>
+                                            <th className="p-1 border-r border-black w-8 text-center">QTD</th>
+                                            <th className="p-1 border-r border-black w-16 text-right">UNIT</th>
+                                            <th className="p-1 w-16 text-right">TOTAL</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody className="divide-y divide-black">
+                                        {items.map((item, idx) => (
+                                            <tr key={idx}>
+                                                <td className="p-1 border-r border-black text-center" contentEditable suppressContentEditableWarning>1.{idx + 1}</td>
+                                                <td className="p-1 border-r border-black" contentEditable suppressContentEditableWarning>{item.nome}</td>
+                                                <td className="p-1 border-r border-black text-center uppercase" contentEditable suppressContentEditableWarning>{item.unidade}</td>
+                                                <td className="p-1 border-r border-black text-center" contentEditable suppressContentEditableWarning>{item.qtd}</td>
+                                                <td className="p-1 border-r border-black text-right" contentEditable suppressContentEditableWarning>{formatCurrency(item.preco)}</td>
+                                                <td className="p-1 text-right font-bold">{formatCurrency(item.qtd * item.preco)}</td>
+                                            </tr>
+                                        ))}
+                                        {items.length === 0 && <tr><td colSpan={6} className="p-2 text-center italic text-gray-400">Nenhum item</td></tr>}
+                                    </tbody>
+                                    <tfoot className="font-bold bg-yellow-100 border-t border-black print:bg-yellow-100" style={{backgroundColor: '#fef9c3', printColorAdjust: 'exact'}}>
+                                        <tr><td colSpan={5} className="p-1 text-right border-r border-black">TOTAL</td><td className="p-1 text-right">{formatCurrency(totalGeralOrcamento)}</td></tr>
+                                    </tfoot>
+                                </table>
+                                <p className="text-[8px] text-center font-bold mt-1">Planilha 01 - Planilha orçamentária.</p>
+                            </div>
+
+                            {/* PLANILHA 02 - CRONOGRAMA AUTOMÁTICO */}
+                            <div className="relative group/wrapper">
+                                {/* Botões flutuantes */}
+                                <button onClick={addRow} className="absolute -top-5 left-0 text-[9px] bg-green-100 text-green-800 px-2 rounded print-hidden opacity-0 group-hover/wrapper:opacity-100 flex items-center gap-1 hover:bg-green-200"><Plus size={10}/> Add Linha</button>
+                                <button onClick={addCol} className="absolute -top-5 right-0 text-[9px] bg-blue-100 text-blue-800 px-2 rounded print-hidden opacity-0 group-hover/wrapper:opacity-100 flex items-center gap-1 hover:bg-blue-200"><Plus size={10}/> Add Coluna (Dia)</button>
+
+                                <div className="border border-black overflow-hidden">
+                                    <table className="w-full text-[8px] border-collapse table-fixed">
+                                        <thead>
+                                            <tr className="bg-gray-300 print:bg-gray-300 border-b border-black" style={{backgroundColor: '#d1d5db', printColorAdjust: 'exact'}}>
+                                                <th colSpan={2 + cols.length + 1} className="p-1 text-center font-bold border-b border-black text-[9px]">CRONOGRAMA FÍSICO-FINANCEIRO</th>
+                                            </tr>
+                                            <tr className="bg-gray-300 print:bg-gray-300 border-b border-black font-bold" style={{backgroundColor: '#d1d5db', printColorAdjust: 'exact'}}>
+                                                <th rowSpan={2} className="w-8 border-r border-black p-1">Item</th>
+                                                <th rowSpan={2} className="border-r border-black p-1">Descrição</th>
+                                                <th colSpan={cols.length} className="border-r border-black p-1 border-b border-black text-center">Dias</th>
+                                                <th rowSpan={2} className="w-20 p-1 text-center">TOTAL (R$)</th>
+                                            </tr>
+                                            <tr className="bg-white print:bg-white border-b border-black font-bold h-6">
+                                                {cols.map((col, i) => (
+                                                    <th key={i} className="border-r border-black text-center w-14 relative group/th bg-white">
+                                                        <input value={col} onChange={(e) => updateColTitle(i, e.target.value)} className="w-full text-center font-bold bg-transparent outline-none p-0.5"/>
+                                                        {cols.length > 1 && <button onClick={() => removeCol(i)} className="absolute -top-1 -right-1 text-red-500 print-hidden opacity-0 group-hover/th:opacity-100 z-50 bg-white rounded-full"><XCircle size={10}/></button>}
+                                                        <div className="text-[6px] font-normal mt-[-2px]">Unidade (%)</div>
+                                                    </th>
+                                                ))}
+                                            </tr>
+                                        </thead>
+                                        <tbody className="divide-y divide-black">
+                                            {rows.map((row, rIdx) => (
+                                                <tr key={row.id} className="relative group/row hover:bg-gray-50">
+                                                    <td className="border-r border-black text-center font-bold align-middle p-0 relative">
+                                                        <input value={row.itemNum} onChange={(e) => updateRowMeta(rIdx, 'itemNum', e.target.value)} className="w-full h-full text-center bg-transparent outline-none py-4"/>
+                                                        <button onClick={() => removeRow(rIdx)} className="absolute top-1 left-1 text-red-400 print-hidden opacity-0 group-hover/row:opacity-100"><Trash2 size={8}/></button>
+                                                    </td>
+                                                    <td className="border-r border-black align-middle p-1">
+                                                        <textarea rows={3} value={row.desc} onChange={(e) => updateRowMeta(rIdx, 'desc', e.target.value)} className="w-full h-full bg-transparent outline-none resize-none text-[8px] leading-tight overflow-hidden"/>
+                                                    </td>
+                                                    {/* CÉLULAS DE INPUT (BIDIRECIONAIS) */}
+                                                    {row.cells.map((cell, cIdx) => (
+                                                        <td key={cIdx} className="border-r border-black p-0 align-top h-16">
+                                                            <div className="flex flex-col h-full w-full">
+                                                                {/* Valor R$ */}
+                                                                <input 
+                                                                    className="h-[33%] w-full text-center outline-none bg-transparent crono-input pb-1" 
+                                                                    value={cell.val} 
+                                                                    onChange={(e) => updateCell(rIdx, cIdx, 'val', e.target.value)}
+                                                                />
+                                                                {/* Barra Verde Visual */}
+                                                                <div className={`h-[34%] w-full border-t border-b border-black flex items-center justify-center ${cell.val ? 'bg-green-crono print:bg-green-crono' : 'bg-transparent'}`} style={{ printColorAdjust: 'exact' }}></div>
+                                                                {/* Valor % */}
+                                                                <input 
+                                                                    className="h-[33%] w-full text-center outline-none bg-transparent crono-input pt-1 text-gray-600" 
+                                                                    placeholder="%" 
+                                                                    value={cell.pct} 
+                                                                    onChange={(e) => updateCell(rIdx, cIdx, 'pct', e.target.value)}
+                                                                />
+                                                            </div>
+                                                        </td>
+                                                    ))}
+                                                    {/* TOTAL DA LINHA (CALCULADO) */}
+                                                    <td className="font-bold text-center bg-gray-100 print:bg-gray-100 align-middle" style={{backgroundColor: '#f3f4f6', printColorAdjust: 'exact'}}>
+                                                        <span className="w-full block text-center font-bold">{getRowTotal(row)}</span>
+                                                    </td>
+                                                </tr>
+                                            ))}
+                                        </tbody>
+                                        <tfoot className="border-t border-black font-bold">
+                                            {/* RODAPÉ CALCULADO */}
+                                            <tr className="bg-gray-300 print:bg-gray-300 border-b border-black" style={{backgroundColor: '#d1d5db', printColorAdjust: 'exact'}}>
+                                                <td colSpan={2} className="border-r border-black text-right pr-2 p-1">Percentual no Período</td>
+                                                {footerData.colData.map((d, i) => <td key={i} className="border-r border-black text-center p-1">{d.pct > 0.01 ? d.pct.toFixed(2).replace('.', ',') + '%' : '-'}</td>)}
+                                                <td className="bg-gray-400 print:bg-gray-400" style={{backgroundColor: '#9ca3af'}}></td>
+                                            </tr>
+                                            <tr className="bg-gray-300 print:bg-gray-300 border-b border-black" style={{backgroundColor: '#d1d5db', printColorAdjust: 'exact'}}>
+                                                <td colSpan={2} className="border-r border-black text-right pr-2 p-1">Percentual acumulado</td>
+                                                {footerData.colData.map((d, i) => <td key={i} className="border-r border-black text-center p-1">{d.acumuladoPct > 0.01 ? d.acumuladoPct.toFixed(2).replace('.', ',') + '%' : '-'}</td>)}
+                                                <td className="bg-gray-400 print:bg-gray-400" style={{backgroundColor: '#9ca3af'}}></td>
+                                            </tr>
+                                            <tr className="bg-gray-300 print:bg-gray-300 border-b border-black" style={{backgroundColor: '#d1d5db', printColorAdjust: 'exact'}}>
+                                                <td colSpan={2} className="border-r border-black text-right pr-2 p-1">Valor acumulado</td>
+                                                {footerData.colData.map((d, i) => <td key={i} className="border-r border-black text-center p-1 text-[7px]">{d.acumuladoVal > 0 ? formatMoneyRaw(d.acumuladoVal) : '-'}</td>)}
+                                                <td rowSpan={2} className="text-center align-middle font-bold text-[9px] bg-gray-300 print:bg-gray-300 border-l border-black" style={{backgroundColor: '#d1d5db'}}>{formatMoneyRaw(footerData.totalGeral)}</td>
+                                            </tr>
+                                            <tr className="bg-yellow-total print:bg-yellow-total border-b border-black" style={{backgroundColor: '#fff200', printColorAdjust: 'exact'}}>
+                                                <td colSpan={2} className="border-r border-black text-right pr-2 p-1">Valor total</td>
+                                                {footerData.colData.map((d, i) => <td key={i} className="border-r border-black text-center p-1 text-[7px]">{d.val > 0 ? formatMoneyRaw(d.val) : '-'}</td>)}
+                                            </tr>
+                                        </tfoot>
+                                    </table>
+                                </div>
+                                <p className="text-[8px] text-center font-bold mt-1 mb-6">Planilha 02 – Cronograma físico e financeiro.</p>
+                            </div>
+
+                            {/* --- OBSERVAÇÕES --- */}
+                            <div className="mb-6 break-inside-avoid">
+                                <div className="flex justify-between items-center mb-2 border-b border-gray-300 pb-1">
+                                    <h3 className="font-bold text-xs uppercase text-[#006837]">Observações</h3>
+                                    <button onClick={addObservacao} className="text-[10px] text-blue-600 hover:underline flex items-center gap-1 print-hidden"><Plus size={10} /> Add</button>
+                                </div>
+                                <ul className="text-[10px] space-y-1 list-none ">
+                                    {observacoes.map((obs, idx) => (
+                                        <li key={idx} className="relative group pl-3 flex items-start">
+                                            <span className="absolute left-0 top-1.5 w-1 h-1 bg-black rounded-full "></span>
+                                            <div contentEditable suppressContentEditableWarning onBlur={(e) => updateObservacao(idx, e.currentTarget.textContent || "")} className="w-full p-0.5 hover:bg-yellow-50 focus:outline-none">{obs}</div>
+                                            <button onClick={() => removeObservacao(idx)} className="ml-2 text-red-400 print-hidden opacity-0 group-hover:opacity-100"><Trash2 size={10} /></button>
+                                        </li>
+                                    ))}
+                                </ul>
+                            </div>
+
+                            {/* --- CONDIÇÕES GERAIS --- */}
+                            <div className="bg-gray-50 border border-gray-300 p-3 mb-8 rounded break-inside-avoid">
+                                <h3 className="font-bold text-xs uppercase mb-2 text-[#006837]">Condições Gerais</h3>
+                                <div contentEditable suppressContentEditableWarning className="text-[10px] space-y-2 hover:bg-white p-1 rounded">
+                                    <p>✓ <strong>PAGAMENTO:</strong> 50% no aceite + 50% na entrega.</p>
+                                    <p>✓ <strong>PRAZO DE ENTREGA:</strong> 40 Dias após a entrega de todos os arquivos necessários.</p>
+                                    <p>✓ <strong>VALIDADE DA PROPOSTA:</strong> 10 Dias.</p>
+                                </div>
+                                <p className="mt-2 text-[9px] text-justify font-light text-slate-500">
+                                    Esta proposta foi emitida em duas vias de igual teor e mesmos efeitos para submeter
+                                    a V.Sa. para análise. Caso seja aprovada V.Sa. deverá apor seu DE ACORDO, enviando os
+                                    dados para faturamento e devolver-nos uma via assinada para que tenha todos os efeitos
+                                    legais para celebração do contrato definitivo.
+                                </p>
+                            </div>
+
+                            {/* ASSINATURAS */}
+                            <div className="flex justify-between items-end px-4 mb-10 break-inside-avoid">
+                                <div className="text-center flex flex-col items-center">
+                                    <div className="border-b border-black w-40 mb-1"></div>
+                                    
+                                    {/* Nome Editável */}
+                                    <p 
+                                        contentEditable 
+                                        suppressContentEditableWarning
+                                        className="font-bold text-[10px] hover:bg-yellow-50 focus:bg-yellow-50 focus:outline-none rounded px-1 cursor-text min-w-[100px]"
+                                    >
+                                        Haroldo Paranhos
+                                    </p>
+                                    
+                                    {/* Cargo/CREA Editável */}
+                                    <p 
+                                        contentEditable 
+                                        suppressContentEditableWarning
+                                        className="text-[9px] hover:bg-yellow-50 focus:bg-yellow-50 focus:outline-none rounded px-1 cursor-text min-w-[100px]"
+                                    >
+                                        Engenheiro Civil, CREA 9649/D-DF
+                                    </p>
+                                </div>
+                                
+                                <div className="text-center">
+                                    <div className="border-b border-black w-40 mb-1"></div>
+                                    <p className="font-bold text-[10px]">DE ACORDO</p>
+                                    <p className="text-[9px]">Cliente</p>
+                                </div>
+                            </div>
+                        </div>
+
+                        {/* --- PÁGINAS EXTRAS --- */}
+                        <div className="break-before-page pt-10 border-t-2 border-dashed border-gray-300 print:border-none">
+                            <h3 className="font-bold text-sm mb-4 border-b border-black pb-1">Relação dos principais serviços realizados</h3>
+                            <div className="border border-gray-300 p-4 bg-gray-50 hover:bg-white min-h-[500px]" contentEditable suppressContentEditableWarning>
+                                <table className="w-full text-xs text-left">
+                                    <thead>
+                                        <tr className="border-b border-gray-400">
+                                            <th className="p-2">TIPO DE SERVIÇO</th>
+                                            <th className="p-2">EMPRESA</th>
+                                            <th className="p-2">OBRA/LOCAL</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        <tr>
+                                            <td className="p-2 text-gray-400 italic text-center pt-20" colSpan={3}>(Cole sua tabela do Excel aqui...)</td>
+                                        </tr>
+                                    </tbody>
+                                </table>
+                            </div>
+                        </div>
+
+                        <div className="break-before-page pt-10 break-inside-avoid">
+                            <div className="flex flex-col items-center justify-center">
+                                <h3 className="font-bold text-xl mb-6 text-center text-[#006837] uppercase tracking-widest border-b-2 border-orange-400 pb-2">NOSSOS CLIENTES</h3>
+                                <div className="w-full flex items-center justify-center p-4 break-inside-avoid">
+                                    <img 
+                                        src="/img/lista_clientes.jpg" 
+                                        alt="Lista de Clientes" 
+                                        className="w-full h-auto object-contain max-h-[900px]"
+                                    />
+                                </div>
+                            </div>
+                        </div>
+                    </td>
+                </tr>
+            </tbody>
+        </table>
       </div>
     </div>
   )
