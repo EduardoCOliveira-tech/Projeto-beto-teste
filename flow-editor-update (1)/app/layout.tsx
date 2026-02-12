@@ -1,25 +1,32 @@
-import React from "react"
-import type { Metadata } from 'next'
-import { Roboto, Roboto_Mono } from 'next/font/google'
+// app/layout.tsx
+import type { Metadata } from "next";
+import { Roboto } from "next/font/google"; // <--- Importe a Roboto
+import "./globals.css";
+import { Toaster } from "@/components/ui/toaster";
 
-import './globals.css'
-
-const _roboto = Roboto({ subsets: ['latin'], weight: ['300', '400', '500', '700'] })
-const _robotoMono = Roboto_Mono({ subsets: ['latin'] })
+// Configure a fonte
+const roboto = Roboto({ 
+  subsets: ["latin"], 
+  weight: ["300", "400", "500", "700"],
+  variable: "--font-roboto",
+});
 
 export const metadata: Metadata = {
-  title: 'SGP Reforsolo - Editor de Propostas',
-  description: 'Sistema de geração de propostas para Reforsolo Engenharia',
-}
+  title: "SGP Reforsolo - Editor v8",
+  description: "Gerador de Propostas",
+};
 
 export default function RootLayout({
   children,
 }: Readonly<{
-  children: React.ReactNode
+  children: React.ReactNode;
 }>) {
   return (
-    <html lang="pt-BR">
-      <body className="font-sans antialiased overflow-hidden">{children}</body>
+    <html lang="pt-BR"> {/* <--- Garanta que está pt-BR */}
+      <body className={`${roboto.variable} font-sans antialiased`}>
+        {children}
+        <Toaster />
+      </body>
     </html>
-  )
+  );
 }
