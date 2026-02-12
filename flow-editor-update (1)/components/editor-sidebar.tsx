@@ -1,8 +1,6 @@
 "use client"
 
-import React from "react"
-
-import { useState, useRef } from "react"
+import React, { useState, useRef } from "react"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Textarea } from "@/components/ui/textarea"
@@ -15,7 +13,7 @@ import {
   AccordionItem,
   AccordionTrigger,
 } from "@/components/ui/accordion"
-import { Search, Plus, X, ImagePlus, Trash2, Printer } from "lucide-react"
+import { Search, Plus, X, ImagePlus, Trash2, Printer, FileText, PenTool, DollarSign } from "lucide-react"
 import type { ProposalData, SelectedItem, ServiceItem } from "@/lib/proposal-types"
 import { SERVICOS_DB, formatCurrency } from "@/lib/proposal-types"
 
@@ -49,18 +47,12 @@ export function EditorSidebar({
     onChange({ ...data, [field]: value })
   }
 
-  function handleCronDiaChange(index: number, value: string) {
-    const newDias = [...data.cronDias]
-    newDias[index] = value
-    onChange({ ...data, cronDias: newDias })
-  }
-
   function addService(service: ServiceItem) {
-    const existing = items.find((i) => i.nome === service.nome)
+    const existing = items.find((i) => i.id === service.id)
     if (existing) {
       onItemsChange(
         items.map((i) =>
-          i.nome === service.nome ? { ...i, qtd: i.qtd + 1 } : i
+          i.id === service.id ? { ...i, qtd: i.qtd + 1 } : i
         )
       )
     } else {
@@ -71,12 +63,15 @@ export function EditorSidebar({
   function addCustomItem() {
     const val = parseFloat(customValor)
     if (customDesc && !isNaN(val) && val > 0) {
-      addService({
-        id: Date.now(),
+      // Cria um ID temporário único para o item personalizado
+      const newItem: ServiceItem = {
+        id: Date.now(), 
         nome: customDesc,
         unidade: "vb",
         preco: val,
-      })
+        diasEstimados: 1 // Default 1 dia
+      }
+      onItemsChange([...items, { ...newItem, qtd: 1 }])
       setCustomDesc("")
       setCustomValor("")
     }
@@ -88,19 +83,15 @@ export function EditorSidebar({
 
   function updateItem(
     index: number,
-    field: "qtd" | "preco" | "nome",
+    field: "qtd" | "preco",
     value: string
   ) {
     const newItems = [...items]
-    if (field === "qtd" || field === "preco") {
-      const num = parseFloat(value)
-      if (!isNaN(num)) {
+    const num = parseFloat(value)
+    if (!isNaN(num)) {
         newItems[index] = { ...newItems[index], [field]: num }
-      }
-    } else {
-      newItems[index] = { ...newItems[index], [field]: value }
+        onItemsChange(newItems)
     }
-    onItemsChange(newItems)
   }
 
   function handleFotoUpload(e: React.ChangeEvent<HTMLInputElement>) {
@@ -126,16 +117,17 @@ export function EditorSidebar({
   }
 
   return (
-    <aside className="w-80 flex-shrink-0 h-screen flex flex-col bg-[hsl(215,30%,22%)] border-r border-[hsl(215,15%,35%)] no-print">
-      <div className="px-4 py-3 border-b border-[hsl(215,15%,35%)] flex items-center gap-2">
+    <aside className="w-80 flex-shrink-0 h-screen flex flex-col bg-slate-900 border-r border-slate-800 text-slate-100 no-print">
+      <div className="px-4 py-3 border-b border-slate-800 flex items-center gap-2 bg-slate-950">
         <div className="w-3 h-3 rounded-full bg-[#006837]" />
-        <h1 className="text-sm font-bold text-[hsl(0,0%,95%)] tracking-wide flex-1">
-          Editor v8.0
+        <h1 className="text-sm font-bold tracking-wide flex-1">
+          Reforsolo Editor v8.1
         </h1>
         <Button
           size="sm"
           onClick={() => window.print()}
-          className="h-7 px-2 text-[10px] bg-[#006837] hover:bg-[#005a2f] text-[hsl(0,0%,100%)]"
+          variant="ghost"
+          className="h-7 px-2 text-[10px] hover:bg-slate-800 text-slate-300"
         >
           <Printer className="h-3 w-3 mr-1" />
           Imprimir
@@ -146,311 +138,168 @@ export function EditorSidebar({
         <div className="p-3">
           <Accordion
             type="multiple"
-            defaultValue={["dados", "orcamento", "tecnica", "cronograma"]}
-            className="space-y-1"
+            defaultValue={["dados", "tecnica", "orcamento"]}
+            className="space-y-2"
           >
             {/* 1. Dados Principais */}
-            <AccordionItem value="dados" className="border-[hsl(215,15%,35%)]">
-              <AccordionTrigger className="text-xs font-semibold text-[hsl(152,100%,40%)] hover:no-underline py-2">
-                1. Dados Principais
+            <AccordionItem value="dados" className="border border-slate-700 bg-slate-800/50 rounded px-2">
+              <AccordionTrigger className="text-xs font-semibold text-green-400 hover:no-underline py-2">
+                <span className="flex items-center gap-2"><FileText size={14}/> 1. Dados Principais</span>
               </AccordionTrigger>
               <AccordionContent className="space-y-3 pt-1">
-                <div className="space-y-1.5">
-                  <Label className="text-[10px] text-[hsl(215,10%,70%)] uppercase tracking-wider">
-                    N da Proposta
-                  </Label>
-                  <Input
-                    value={data.numProposta}
-                    onChange={(e) => handleFieldChange("numProposta", e.target.value)}
-                    className="h-7 text-xs bg-[hsl(215,25%,27%)] border-[hsl(215,15%,40%)] text-[hsl(0,0%,90%)] placeholder:text-[hsl(215,10%,50%)]"
-                    placeholder="001/2026"
-                  />
+                <div className="space-y-1">
+                  <Input placeholder="Nº da Proposta" value={data.numProposta} onChange={(e) => handleFieldChange("numProposta", e.target.value)} className="h-7 text-xs bg-slate-900 border-slate-700" />
                 </div>
-                <div className="space-y-1.5">
-                  <Label className="text-[10px] text-[hsl(215,10%,70%)] uppercase tracking-wider">
-                    Data
-                  </Label>
-                  <Input
-                    type="date"
-                    value={data.data}
-                    onChange={(e) => handleFieldChange("data", e.target.value)}
-                    className="h-7 text-xs bg-[hsl(215,25%,27%)] border-[hsl(215,15%,40%)] text-[hsl(0,0%,90%)]"
-                  />
+                <div className="space-y-1">
+                   <Label className="text-[10px] text-slate-400">Data</Label>
+                   <Input type="date" value={data.data} onChange={(e) => handleFieldChange("data", e.target.value)} className="h-7 text-xs bg-slate-900 border-slate-700" />
                 </div>
-                <div className="space-y-1.5">
-                  <Label className="text-[10px] text-[hsl(215,10%,70%)] uppercase tracking-wider">
-                    Local
-                  </Label>
-                  <Input
-                    value={data.local}
-                    onChange={(e) => handleFieldChange("local", e.target.value)}
-                    className="h-7 text-xs bg-[hsl(215,25%,27%)] border-[hsl(215,15%,40%)] text-[hsl(0,0%,90%)] placeholder:text-[hsl(215,10%,50%)]"
-                    placeholder="Brasilia - DF"
-                  />
+                {/* LOCAL VOLTOU AQUI */}
+                <div className="space-y-1">
+                  <Input placeholder="Local (Ex: Brasília - DF)" value={data.local} onChange={(e) => handleFieldChange("local", e.target.value)} className="h-7 text-xs bg-slate-900 border-slate-700" />
                 </div>
-                <div className="space-y-1.5">
-                  <Label className="text-[10px] text-[hsl(215,10%,70%)] uppercase tracking-wider">
-                    Cliente
-                  </Label>
-                  <Input
-                    value={data.cliente}
-                    onChange={(e) => handleFieldChange("cliente", e.target.value)}
-                    className="h-7 text-xs bg-[hsl(215,25%,27%)] border-[hsl(215,15%,40%)] text-[hsl(0,0%,90%)] placeholder:text-[hsl(215,10%,50%)]"
-                    placeholder="Nome do cliente"
-                  />
+                <div className="space-y-1">
+                  <Input placeholder="Nome do Cliente" value={data.cliente} onChange={(e) => handleFieldChange("cliente", e.target.value)} className="h-7 text-xs bg-slate-900 border-slate-700" />
                 </div>
-                <div className="space-y-1.5">
-                  <Label className="text-[10px] text-[hsl(215,10%,70%)] uppercase tracking-wider">
-                    Telefone
-                  </Label>
-                  <Input
-                    value={data.telefone}
-                    onChange={(e) => handleFieldChange("telefone", e.target.value)}
-                    className="h-7 text-xs bg-[hsl(215,25%,27%)] border-[hsl(215,15%,40%)] text-[hsl(0,0%,90%)] placeholder:text-[hsl(215,10%,50%)]"
-                    placeholder="(61) 99999-9999"
-                  />
+                <div className="space-y-1">
+                  <Input placeholder="Telefone" value={data.telefone} onChange={(e) => handleFieldChange("telefone", e.target.value)} className="h-7 text-xs bg-slate-900 border-slate-700" />
                 </div>
-                <div className="space-y-1.5">
-                  <Label className="text-[10px] text-[hsl(215,10%,70%)] uppercase tracking-wider">
-                    Endereco/Obra
-                  </Label>
-                  <Input
-                    value={data.endereco}
-                    onChange={(e) => handleFieldChange("endereco", e.target.value)}
-                    className="h-7 text-xs bg-[hsl(215,25%,27%)] border-[hsl(215,15%,40%)] text-[hsl(0,0%,90%)] placeholder:text-[hsl(215,10%,50%)]"
-                    placeholder="Endereco da obra"
-                  />
+                <div className="space-y-1">
+                  <Input placeholder="Endereço / Obra" value={data.endereco} onChange={(e) => handleFieldChange("endereco", e.target.value)} className="h-7 text-xs bg-slate-900 border-slate-700" />
                 </div>
-                <div className="space-y-1.5">
-                  <Label className="text-[10px] text-[hsl(215,10%,70%)] uppercase tracking-wider">
-                    Nome do Projeto
-                  </Label>
-                  <Input
-                    value={data.nomeProjeto}
-                    onChange={(e) => handleFieldChange("nomeProjeto", e.target.value)}
-                    className="h-7 text-xs bg-[hsl(215,25%,27%)] border-[hsl(215,15%,40%)] text-[hsl(0,0%,90%)] placeholder:text-[hsl(215,10%,50%)]"
-                    placeholder="projeto de drenagem"
-                  />
+                <div className="space-y-1">
+                  <Input placeholder="Nome do Projeto" value={data.nomeProjeto} onChange={(e) => handleFieldChange("nomeProjeto", e.target.value)} className="h-7 text-xs bg-slate-900 border-slate-700" />
                 </div>
-                <div className="space-y-1.5">
-                  <Label className="text-[10px] text-[hsl(215,10%,70%)] uppercase tracking-wider">
-                    Intro do Servico
-                  </Label>
-                  <Textarea
-                    value={data.introServico}
-                    onChange={(e) => handleFieldChange("introServico", e.target.value)}
-                    className="text-xs min-h-[60px] bg-[hsl(215,25%,27%)] border-[hsl(215,15%,40%)] text-[hsl(0,0%,90%)] placeholder:text-[hsl(215,10%,50%)]"
-                    placeholder="desenvolvimento de projeto de drenagem e fornecimento de ART"
-                  />
+                <div className="space-y-1">
+                  <Textarea placeholder="Intro do Serviço" value={data.introServico} onChange={(e) => handleFieldChange("introServico", e.target.value)} className="text-xs min-h-[60px] bg-slate-900 border-slate-700" />
                 </div>
               </AccordionContent>
             </AccordionItem>
 
-            {/* 2. Orcamento */}
-            <AccordionItem value="orcamento" className="border-[hsl(215,15%,35%)]">
-              <AccordionTrigger className="text-xs font-semibold text-[hsl(152,100%,40%)] hover:no-underline py-2">
-                2. Orcamento
-              </AccordionTrigger>
-              <AccordionContent className="space-y-3 pt-1">
-                <div className="relative">
-                  <Search className="absolute left-2 top-1.5 h-3.5 w-3.5 text-[hsl(215,10%,50%)]" />
-                  <Input
-                    value={searchTerm}
-                    onChange={(e) => setSearchTerm(e.target.value)}
-                    className="h-7 text-xs pl-7 bg-[hsl(215,25%,27%)] border-[hsl(215,15%,40%)] text-[hsl(0,0%,90%)] placeholder:text-[hsl(215,10%,50%)]"
-                    placeholder="Buscar servico..."
-                  />
-                </div>
-
-                <div className="space-y-0.5 max-h-40 overflow-y-auto rounded border border-[hsl(215,15%,40%)] bg-[hsl(215,25%,27%)]">
-                  {filteredServices.map((service) => (
-                    <button
-                      type="button"
-                      key={service.id}
-                      onClick={() => addService(service)}
-                      className="w-full text-left px-2 py-1.5 text-[10px] text-[hsl(0,0%,85%)] hover:bg-[hsl(152,30%,25%)] hover:text-[hsl(0,0%,95%)] flex items-center justify-between transition-colors"
-                    >
-                      <span className="truncate flex-1">{service.nome}</span>
-                      <Plus className="h-3 w-3 flex-shrink-0 ml-1 opacity-50" />
-                    </button>
-                  ))}
-                </div>
-
-                <Separator className="bg-[hsl(215,15%,35%)]" />
-
-                <div className="space-y-1.5">
-                  <Label className="text-[10px] text-[hsl(215,10%,70%)] uppercase tracking-wider">
-                    Item personalizado
-                  </Label>
-                  <Input
-                    value={customDesc}
-                    onChange={(e) => setCustomDesc(e.target.value)}
-                    className="h-7 text-xs bg-[hsl(215,25%,27%)] border-[hsl(215,15%,40%)] text-[hsl(0,0%,90%)] placeholder:text-[hsl(215,10%,50%)]"
-                    placeholder="Descricao"
-                  />
-                  <div className="flex gap-1.5">
-                    <Input
-                      value={customValor}
-                      onChange={(e) => setCustomValor(e.target.value)}
-                      className="h-7 text-xs bg-[hsl(215,25%,27%)] border-[hsl(215,15%,40%)] text-[hsl(0,0%,90%)] placeholder:text-[hsl(215,10%,50%)]"
-                      placeholder="Valor (R$)"
-                      type="number"
-                    />
-                    <Button
-                      size="sm"
-                      onClick={addCustomItem}
-                      className="h-7 px-2 bg-[#006837] hover:bg-[#005a2f] text-[hsl(0,0%,100%)]"
-                    >
-                      <Plus className="h-3 w-3" />
-                    </Button>
-                  </div>
-                </div>
-
-                <Separator className="bg-[hsl(215,15%,35%)]" />
-
-                {items.length > 0 && (
-                  <div className="space-y-1">
-                    <Label className="text-[10px] text-[hsl(215,10%,70%)] uppercase tracking-wider">
-                      Itens selecionados
-                    </Label>
-                    {items.map((item, idx) => (
-                      <div
-                        key={`${item.nome}-${idx}`}
-                        className="bg-[hsl(215,25%,27%)] rounded p-1.5 border border-[hsl(215,15%,40%)]"
-                      >
-                        <div className="flex items-center justify-between mb-1">
-                          <span className="text-[10px] text-[hsl(0,0%,85%)] truncate flex-1">
-                            {item.nome}
-                          </span>
-                          <button
-                            type="button"
-                            onClick={() => removeItem(idx)}
-                            className="text-[hsl(0,70%,60%)] hover:text-[hsl(0,70%,70%)] ml-1"
-                          >
-                            <X className="h-3 w-3" />
-                          </button>
-                        </div>
-                        <div className="flex gap-1">
-                          <Input
-                            type="number"
-                            value={item.qtd}
-                            onChange={(e) =>
-                              updateItem(idx, "qtd", e.target.value)
-                            }
-                            className="h-5 text-[10px] w-12 bg-[hsl(215,20%,32%)] border-[hsl(215,15%,40%)] text-[hsl(0,0%,90%)] px-1"
-                            min={1}
-                          />
-                          <Input
-                            type="number"
-                            value={item.preco}
-                            onChange={(e) =>
-                              updateItem(idx, "preco", e.target.value)
-                            }
-                            className="h-5 text-[10px] flex-1 bg-[hsl(215,20%,32%)] border-[hsl(215,15%,40%)] text-[hsl(0,0%,90%)] px-1"
-                          />
-                          <span className="text-[10px] text-[hsl(152,100%,40%)] self-center whitespace-nowrap">
-                            {formatCurrency(item.qtd * item.preco)}
-                          </span>
-                        </div>
-                      </div>
-                    ))}
-                    <div className="text-right text-xs font-bold text-[hsl(152,100%,40%)] pt-1">
-                      Total:{" "}
-                      {formatCurrency(
-                        items.reduce((acc, i) => acc + i.qtd * i.preco, 0)
-                      )}
-                    </div>
-                  </div>
-                )}
-              </AccordionContent>
-            </AccordionItem>
-
-            {/* 3. Materiais e Tecnica */}
-            <AccordionItem value="tecnica" className="border-[hsl(215,15%,35%)]">
-              <AccordionTrigger className="text-xs font-semibold text-[hsl(152,100%,40%)] hover:no-underline py-2">
-                3. Materiais e Tecnica
+            {/* 2. Materiais e Tecnica (REORDENADO) */}
+            <AccordionItem value="tecnica" className="border border-slate-700 bg-slate-800/50 rounded px-2">
+              <AccordionTrigger className="text-xs font-semibold text-green-400 hover:no-underline py-2">
+                 <span className="flex items-center gap-2"><PenTool size={14}/> 2. Materiais e Técnica</span>
               </AccordionTrigger>
               <AccordionContent className="space-y-3 pt-1">
                 <Textarea
                   value={data.tecnica}
                   onChange={(e) => handleFieldChange("tecnica", e.target.value)}
-                  className="text-xs min-h-[80px] bg-[hsl(215,25%,27%)] border-[hsl(215,15%,40%)] text-[hsl(0,0%,90%)] placeholder:text-[hsl(215,10%,50%)]"
-                  placeholder="Descricao da tecnica utilizada..."
+                  className="text-xs min-h-[80px] bg-slate-900 border-slate-700"
+                  placeholder="Descrição da técnica..."
                 />
 
                 <div className="space-y-1.5">
-                  <Label className="text-[10px] text-[hsl(215,10%,70%)] uppercase tracking-wider">
-                    Fotos de vistoria
+                  <Label className="text-[10px] text-slate-400 uppercase tracking-wider">
+                    Fotos de vistoria ({fotos.length})
                   </Label>
-                  <input
-                    ref={fileInputRef}
-                    type="file"
-                    accept="image/*"
-                    multiple
-                    onChange={handleFotoUpload}
-                    className="hidden"
-                  />
+                  <input ref={fileInputRef} type="file" accept="image/*" multiple onChange={handleFotoUpload} className="hidden" />
                   <div className="flex gap-1.5">
-                    <Button
-                      size="sm"
-                      onClick={() => fileInputRef.current?.click()}
-                      className="h-7 text-[10px] bg-[#006837] hover:bg-[#005a2f] text-[hsl(0,0%,100%)] flex-1"
-                    >
-                      <ImagePlus className="h-3 w-3 mr-1" />
-                      Adicionar Fotos
+                    <Button size="sm" onClick={() => fileInputRef.current?.click()} className="h-7 text-[10px] flex-1 bg-slate-700 hover:bg-slate-600">
+                      <ImagePlus className="h-3 w-3 mr-1" /> Adicionar
                     </Button>
                     {fotos.length > 0 && (
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        onClick={() => onFotosChange([])}
-                        className="h-7 text-[10px] border-[hsl(0,70%,50%)] text-[hsl(0,70%,60%)] hover:bg-[hsl(0,70%,20%)] hover:text-[hsl(0,70%,70%)]"
-                      >
-                        <Trash2 className="h-3 w-3 mr-1" />
-                        Limpar
+                      <Button size="sm" variant="destructive" onClick={() => onFotosChange([])} className="h-7 text-[10px]">
+                        <Trash2 className="h-3 w-3" />
                       </Button>
                     )}
                   </div>
-                  {fotos.length > 0 && (
-                    <div className="grid grid-cols-3 gap-1 mt-1">
-                      {fotos.map((foto, i) => (
-                        <div
-                          key={i}
-                          className="aspect-[4/3] rounded overflow-hidden border border-[hsl(215,15%,40%)]"
-                        >
-                          <img
-                            src={foto || "/placeholder.svg"}
-                            alt={`Foto ${i + 1}`}
-                            className="w-full h-full object-cover"
-                          />
-                        </div>
-                      ))}
-                    </div>
-                  )}
                 </div>
               </AccordionContent>
             </AccordionItem>
 
-            {/* 4. Cronograma */}
-            <AccordionItem value="cronograma" className="border-[hsl(215,15%,35%)]">
-              <AccordionTrigger className="text-xs font-semibold text-[hsl(152,100%,40%)] hover:no-underline py-2">
-                4. Cronograma (Dias)
+            {/* 3. Orcamento (REORDENADO) */}
+            <AccordionItem value="orcamento" className="border border-slate-700 bg-slate-800/50 rounded px-2">
+              <AccordionTrigger className="text-xs font-semibold text-green-400 hover:no-underline py-2">
+                <span className="flex items-center gap-2"><DollarSign size={14}/> 3. Orçamento</span>
               </AccordionTrigger>
-              <AccordionContent className="pt-1">
-                <div className="grid grid-cols-4 gap-1">
-                  {data.cronDias.map((dia, i) => (
-                    <div key={i} className="space-y-0.5">
-                      <Label className="text-[9px] text-[hsl(215,10%,60%)]">
-                        {i < 6 ? `Dia ${i + 1}` : "Dia 7-40"}
-                      </Label>
-                      <Input
-                        value={dia}
-                        onChange={(e) => handleCronDiaChange(i, e.target.value)}
-                        className="h-6 text-[10px] text-center bg-[hsl(215,25%,27%)] border-[hsl(215,15%,40%)] text-[hsl(0,0%,90%)] px-1"
-                      />
-                    </div>
+              <AccordionContent className="space-y-3 pt-1">
+                <div className="relative">
+                  <Search className="absolute left-2 top-1.5 h-3.5 w-3.5 text-slate-500" />
+                  <Input
+                    value={searchTerm}
+                    onChange={(e) => setSearchTerm(e.target.value)}
+                    className="h-7 text-xs pl-7 bg-slate-900 border-slate-700"
+                    placeholder="Buscar serviço..."
+                  />
+                </div>
+
+                <div className="space-y-0.5 max-h-40 overflow-y-auto rounded border border-slate-700 bg-slate-900">
+                  {filteredServices.map((service) => (
+                    <button
+                      type="button"
+                      key={service.id}
+                      onClick={() => addService(service)}
+                      className="w-full text-left px-2 py-1.5 text-[10px] hover:bg-green-900/30 hover:text-green-400 flex items-center justify-between transition-colors group"
+                    >
+                      <span className="truncate flex-1">{service.nome}</span>
+                      <Plus className="h-3 w-3 flex-shrink-0 ml-1 opacity-0 group-hover:opacity-100" />
+                    </button>
                   ))}
                 </div>
+
+                <Separator className="bg-slate-700" />
+
+                {/* ITEM PERSONALIZADO VOLTOU AQUI */}
+                <div className="space-y-1.5">
+                  <Label className="text-[10px] text-slate-400 uppercase tracking-wider">
+                    Item personalizado
+                  </Label>
+                  <Input
+                    value={customDesc}
+                    onChange={(e) => setCustomDesc(e.target.value)}
+                    className="h-7 text-xs bg-slate-900 border-slate-700"
+                    placeholder="Descrição do item"
+                  />
+                  <div className="flex gap-1.5">
+                    <Input
+                      value={customValor}
+                      onChange={(e) => setCustomValor(e.target.value)}
+                      className="h-7 text-xs bg-slate-900 border-slate-700"
+                      placeholder="Valor (R$)"
+                      type="number"
+                    />
+                    <Button size="sm" onClick={addCustomItem} className="h-7 px-2 bg-green-700 hover:bg-green-600">
+                      <Plus className="h-3 w-3" />
+                    </Button>
+                  </div>
+                </div>
+
+                <Separator className="bg-slate-700" />
+
+                {items.length > 0 && (
+                  <div className="space-y-1">
+                    <Label className="text-[10px] text-slate-400 uppercase tracking-wider">
+                      Itens selecionados
+                    </Label>
+                    {items.map((item, idx) => (
+                      <div key={`${item.id}-${idx}`} className="bg-slate-900 rounded p-1.5 border border-slate-700">
+                        <div className="flex items-center justify-between mb-1">
+                          <span className="text-[10px] truncate flex-1 font-medium">{item.nome}</span>
+                          <button type="button" onClick={() => removeItem(idx)} className="text-slate-500 hover:text-red-400 ml-1">
+                            <X className="h-3 w-3" />
+                          </button>
+                        </div>
+                        <div className="flex gap-1">
+                          <div className="flex items-center bg-slate-800 rounded px-1 border border-slate-700">
+                             <span className="text-[8px] text-slate-500 mr-1">QTD</span>
+                             <Input type="number" value={item.qtd} onChange={(e) => updateItem(idx, "qtd", e.target.value)} className="h-5 text-[10px] w-8 bg-transparent border-none p-0 text-center focus-visible:ring-0" min={1} />
+                          </div>
+                          <div className="flex items-center bg-slate-800 rounded px-1 border border-slate-700 flex-1">
+                             <span className="text-[8px] text-slate-500 mr-1">R$</span>
+                             <Input type="number" value={item.preco} onChange={(e) => updateItem(idx, "preco", e.target.value)} className="h-5 text-[10px] w-full bg-transparent border-none p-0 focus-visible:ring-0" />
+                          </div>
+                        </div>
+                        <div className="text-right text-[10px] text-green-500 font-bold mt-1">
+                            {formatCurrency(item.qtd * item.preco)}
+                        </div>
+                      </div>
+                    ))}
+                    <div className="text-center text-xs font-bold text-green-400 pt-1 border-t border-slate-700 mt-2">
+                      Total: {formatCurrency(items.reduce((acc, i) => acc + i.qtd * i.preco, 0))}
+                    </div>
+                  </div>
+                )}
               </AccordionContent>
             </AccordionItem>
           </Accordion>
